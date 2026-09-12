@@ -36,4 +36,4 @@ Thumbs.db
 .env.*
 !.env.example
 
-./claude
+.claude
