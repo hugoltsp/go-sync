@@ -162,6 +162,13 @@ without data loss or a crash.
 - [ ] T051 [P] Run the full `quickstart.md` validation walkthrough end-to-end and fix any gaps it surfaces
 - [ ] T052 Final repo-wide `gofmt -l .`, `go vet ./...`, `golangci-lint run` pass; fix any findings
 - [ ] T053 [P] Add a top-level `README.md` with build and usage instructions
+- [ ] T054 [P] Many-files scale test: populate a paired directory with a few thousand files, confirm initial sync, watch-mode detection, and status queries all stay responsive (no full-directory rescan stalls, per constitution Principle VII) in `test/integration/large_directory_test.go` (SC-009)
+- [ ] T055 [P] Implement and test `push`/`pull` direction semantics (FR-003): `push` propagates only local→remote changes, `pull` propagates only remote→local, each ignoring changes on the other side — expand `internal/syncengine/engine.go` and add `test/integration/direction_test.go` — depends on T020 (originally flagged in data-model.md as "not modeled further" and in `/speckit-analyze` finding E2)
+- [ ] T056 [P] Implement and test `poll` trigger mode (FR-004): periodic re-scan on `PollInterval` instead of relying on fsnotify events — expand `internal/cli/daemon.go`/`internal/daemon/daemon.go` and add `test/integration/poll_trigger_test.go` — depends on T025 (`/speckit-analyze` finding E3)
+- [ ] T057 Add a CI workflow (e.g. `.github/workflows/ci.yml`) running `gofmt -l .`, `go vet ./...`, `golangci-lint run`, and `go test ./...` on every pull request, automating the constitution's build-pipeline gate (`/speckit-analyze` finding E4)
+- [ ] T058 [P] Update `spec.md`'s Assumptions to explicitly note that `manual` conflict resolution is out of scope for v1 (only `latest_wins` and `keep_both` are supported), matching the decision already recorded in `research.md`/`data-model.md` (`/speckit-analyze` finding F1)
+- [ ] T059 [P] Expand T023's implementation to explicitly name the `.part`-temp-file-then-rename write path it must use to satisfy FR-014, rather than leaving that mechanism implicit (`/speckit-analyze` finding C1)
+- [ ] T060 [P] Fix cosmetic Markdown alignment in `plan.md`'s `internal/` tree diagram (trailing whitespace on the `syncengine/`, `errorlog/`, `logging/` lines) (`/speckit-analyze` finding F2)
 
 ---
 
@@ -221,7 +228,7 @@ Task: "HTTP(S) transport in internal/transport/http/http.go"
 2. + User Story 1 → automatic mirrored sync (MVP)
 3. + User Story 2 → on-demand sync and status control
 4. + User Story 3 → retries, reconnects, conflict handling, dedicated error log
-5. + Polish → godoc, README, 20GB soak test, full quickstart validation, final lint pass
+5. + Polish → godoc, README, 20GB soak test, many-files scale test, direction/poll coverage, CI workflow, doc-consistency fixes, full quickstart validation, final lint pass
 
 ### Parallel Team Strategy
 
