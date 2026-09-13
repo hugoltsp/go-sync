@@ -6,13 +6,24 @@ package syncengine
 
 import (
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/hugoltsp/go-sync/internal/checksum"
 	"github.com/hugoltsp/go-sync/internal/index"
 	"github.com/hugoltsp/go-sync/internal/watcher"
 )
+
+// partStaleThreshold bounds how old an orphaned in-flight transfer
+// artifact (a PartSuffix-suffixed file) must be before Scan removes it.
+// Long enough that no plausible LAN transfer of even a very large file is
+// ever mistaken for garbage; short enough that artifacts abandoned by a
+// crash (or by this bug, before this fix) are swept up automatically
+// (research.md §2).
+const partStaleThreshold = 1 * time.Hour
 
 // Engine tracks one paired directory's local side: its index, its
 // ignore rules, and the root path they apply to.
@@ -20,11 +31,12 @@ type Engine struct {
 	Root   string
 	Index  *index.Index
 	Ignore *watcher.IgnoreMatcher
+	Logger *slog.Logger
 }
 
-// New creates an Engine rooted at root.
-func New(root string, idx *index.Index, ignore *watcher.IgnoreMatcher) *Engine {
-	return &Engine{Root: root, Index: idx, Ignore: ignore}
+// New creates an Engine rooted at root. logger may be nil.
+func New(root string, idx *index.Index, ignore *watcher.IgnoreMatcher, logger *slog.Logger) *Engine {
+	return &Engine{Root: root, Index: idx, Ignore: ignore, Logger: logger}
 }
 
 // RenamePair is a detected rename: the same content hash disappearing
@@ -193,6 +205,23 @@ func (e *Engine) Scan() (transfers []string, deletes []string, renames []RenameP
 		if d.IsDir() {
 			if e.Ignore != nil && e.Ignore.Match(rel, true) {
 				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(rel, PartSuffix) {
+			// A syncgo-owned in-flight transfer artifact: never
+			// synchronizable content (contracts/part-suffix-
+			// exclusion.md), so it's never added to found — but if it's
+			// old enough to be an orphan rather than a peer's currently-
+			// active write, sweep it up (data-model.md's orphan-cleanup
+			// rule; FR-011).
+			if info, statErr := d.Info(); statErr == nil && time.Since(info.ModTime()) > partStaleThreshold {
+				if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) && e.Logger != nil {
+					// Best-effort: never fail the whole scan over a
+					// cleanup miss (e.g. permission error, or the file
+					// vanished between the walk's stat and this Remove).
+					e.Logger.Warn("removing orphaned .part artifact failed", slog.String("path", rel), slog.Any("error", removeErr))
+				}
 			}
 			return nil
 		}

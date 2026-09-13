@@ -85,6 +85,15 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 
 	patterns := append([]string{}, cfg.Ignore...)
 	patterns = append(patterns, cfg.ErrorLog.Path, stateDir+"/")
+	// syncgo's own in-flight transfer artifacts (Transferer.TransferFile's
+	// remotePath+PartSuffix staging file) must never be treated as
+	// synchronizable content by either side's own scan, incremental
+	// reconcile, or fsnotify watcher — otherwise each device's daemon
+	// re-discovers the other's in-progress artifact and pushes it back,
+	// producing an unbounded duplication loop (contracts/part-suffix-
+	// exclusion.md). Unconditional, like the exclusions above: never
+	// affected by the user's own `ignore:` list.
+	patterns = append(patterns, "*"+syncengine.PartSuffix)
 	// The config file is inherently device-specific (each side's remote
 	// host/port/credentials differ) — syncing it would let one side
 	// silently overwrite the other's pairing settings with its own.
@@ -103,7 +112,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		return nil, fmt.Errorf("compiling ignore patterns: %w", err)
 	}
 
-	engine := syncengine.New(cfg.Directory, idx, ignore)
+	engine := syncengine.New(cfg.Directory, idx, ignore, logger)
 
 	tr, err := buildTransport(cfg)
 	if err != nil {

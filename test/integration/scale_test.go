@@ -93,7 +93,7 @@ func TestSC009_ManyFiles_ScanStaysResponsive(t *testing.T) {
 	}
 
 	idx := index.New(filepath.Join(t.TempDir(), "state.json"))
-	engine := syncenginepkg.New(dir, idx, nil)
+	engine := syncenginepkg.New(dir, idx, nil, nil)
 
 	start := time.Now()
 	transfers, deletes, renames, err := engine.Scan()

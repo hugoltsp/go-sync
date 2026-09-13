@@ -33,6 +33,7 @@ type Watcher struct {
 
 	fsw    *fsnotify.Watcher
 	events chan Event
+	done   chan struct{} // closed by Run's goroutine before it closes events
 
 	mu     sync.Mutex
 	timers map[string]*time.Timer
@@ -52,6 +53,7 @@ func New(root string, ignore *IgnoreMatcher, debounce time.Duration) (*Watcher, 
 		debounce: debounce,
 		fsw:      fsw,
 		events:   make(chan Event, 256),
+		done:     make(chan struct{}),
 		timers:   make(map[string]*time.Timer),
 	}
 
@@ -62,8 +64,9 @@ func New(root string, ignore *IgnoreMatcher, debounce time.Duration) (*Watcher, 
 	return w, nil
 }
 
-// Events streams debounced change notifications. Closed once Run's
-// context is done and the underlying fsnotify watcher stops.
+// Events streams debounced change notifications. Not closed on shutdown
+// (see Run) — callers select on their own ctx.Done() (as daemon.runWatch
+// does) rather than relying on channel closure to detect the end.
 func (w *Watcher) Events() <-chan Event { return w.events }
 
 // Close stops watching and releases the underlying fsnotify resources.
@@ -71,10 +74,15 @@ func (w *Watcher) Close() error {
 	return w.fsw.Close()
 }
 
-// Run processes fsnotify events until ctx is done, then closes Events().
+// Run processes fsnotify events until ctx is done. It never closes
+// Events(): a select-based guard on a closed channel would still panic
+// if that same closed channel were chosen as the send case (Go does not
+// treat "send on a closed channel" as a non-ready select case — it's a
+// panic regardless of what else is ready), so done below is the only
+// shutdown signal schedule's callback ever needs.
 func (w *Watcher) Run(ctx context.Context) {
 	go func() {
-		defer close(w.events)
+		defer close(w.done)
 		for {
 			select {
 			case <-ctx.Done():
@@ -148,7 +156,10 @@ func (w *Watcher) schedule(relPath string) {
 		w.mu.Lock()
 		delete(w.timers, relPath)
 		w.mu.Unlock()
-		w.events <- Event{Path: relPath}
+		select {
+		case w.events <- Event{Path: relPath}:
+		case <-w.done:
+		}
 	})
 }
 

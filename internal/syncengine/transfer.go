@@ -6,12 +6,20 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 
 	"github.com/hugoltsp/go-sync/internal/checksum"
 	"github.com/hugoltsp/go-sync/internal/index"
 	"github.com/hugoltsp/go-sync/internal/logging"
 	"github.com/hugoltsp/go-sync/internal/transport"
 )
+
+// transferProgressTickInterval is how often a running send-direction
+// transfer polls the peer for progress (FR-008). A var, not a const, so
+// tests can shorten it rather than sleeping multiple real seconds per
+// assertion; production always uses the default below.
+var transferProgressTickInterval = 2 * time.Second
 
 // Transferer applies Engine's decisions (transfers, deletes, renames) to
 // a peer over a Transport, gated at every step by constitution Principle
@@ -30,7 +38,18 @@ type Transferer struct {
 	Index     *index.Index
 	Transport transport.Transport
 	Logger    *slog.Logger
+
+	inFlightMu sync.Mutex
+	inFlight   map[string]struct{}
 }
+
+// PartSuffix is appended to a file's remote path while a transfer is in
+// progress (TransferFile below), and is the single source of truth for
+// recognizing a syncgo-owned in-flight transfer artifact elsewhere in the
+// codebase (daemon.New's always-excluded ignore patterns, Engine.Scan's
+// orphan cleanup) — see data-model.md's "`.part` is an always-excluded
+// pattern" rule.
+const PartSuffix = ".part"
 
 // NewTransferer creates a Transferer. logger may be nil.
 func NewTransferer(root string, idx *index.Index, t transport.Transport, logger *slog.Logger) *Transferer {
@@ -50,25 +69,45 @@ func NewTransferer(root string, idx *index.Index, t transport.Transport, logger 
 func (tr *Transferer) TransferFile(ctx context.Context, relPath string) error {
 	absLocal := filepath.Join(tr.Root, relPath)
 	remotePath := tr.remotePath(relPath)
-	tempRemote := remotePath + ".part"
+	tempRemote := remotePath + PartSuffix
 
 	sourceChecksum, err := checksum.SHA256File(absLocal)
 	if err != nil {
 		return fmt.Errorf("%w: computing source checksum for %s: %v", transport.ErrIO, relPath, err)
 	}
 
+	var totalBytes int64
+	localInfo, statErr := os.Stat(absLocal)
+	if statErr == nil {
+		totalBytes = localInfo.Size()
+	}
+
+	startedAt := time.Now()
+	if tr.Logger != nil {
+		tr.Logger.Info("transfer started", logging.TransferStartedFields(relPath, "send", totalBytes, 1)...)
+	}
+
 	// Resume a prior partial attempt rather than restarting from byte 0:
 	// large files (SC-009, 20GB+) shouldn't pay for a full retransfer
 	// just because one retry attempt dropped near the end.
 	resumeOffset := int64(0)
-	if localInfo, statErr := os.Stat(absLocal); statErr == nil {
-		if partialSize, exists, sizeErr := tr.Transport.RemoteFileSize(ctx, tempRemote); sizeErr == nil && exists && partialSize <= localInfo.Size() {
+	if statErr == nil {
+		if partialSize, exists, sizeErr := tr.Transport.RemoteFileSize(ctx, tempRemote); sizeErr == nil && exists && partialSize <= totalBytes {
 			resumeOffset = partialSize
 		}
 	}
 
-	if err := tr.Transport.SendFile(ctx, absLocal, tempRemote, resumeOffset); err != nil {
-		return err
+	var progressDone chan struct{}
+	if tr.Logger != nil {
+		progressDone = make(chan struct{})
+		go tr.reportSendProgress(ctx, relPath, tempRemote, totalBytes, startedAt, progressDone)
+	}
+	sendErr := tr.Transport.SendFile(ctx, absLocal, tempRemote, resumeOffset)
+	if progressDone != nil {
+		close(progressDone)
+	}
+	if sendErr != nil {
+		return sendErr
 	}
 
 	destChecksum, err := tr.verifyRemote(ctx, tempRemote)
@@ -98,9 +137,31 @@ func (tr *Transferer) TransferFile(ctx context.Context, relPath string) error {
 	tr.Index.Put(rec)
 
 	if tr.Logger != nil {
-		tr.Logger.Info("transfer verified", logging.TransferFields(relPath, destChecksum, "success", 1)...)
+		tr.Logger.Info("transfer verified", logging.TransferFields(relPath, destChecksum, "success", 1, time.Since(startedAt))...)
 	}
 	return nil
+}
+
+// reportSendProgress logs one "transfer progress" line per tick while a
+// send-direction transfer is running, polling the peer's in-progress
+// tempRemote artifact for its current size (FR-008). It returns as soon
+// as done is closed, which TransferFile does immediately after SendFile
+// returns (success or error) — so no tick ever fires after the transfer
+// has actually finished.
+func (tr *Transferer) reportSendProgress(ctx context.Context, relPath, tempRemote string, totalBytes int64, startedAt time.Time, done <-chan struct{}) {
+	ticker := time.NewTicker(transferProgressTickInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			bytesDone, _, _ := tr.Transport.RemoteFileSize(ctx, tempRemote)
+			tr.Logger.Info("transfer progress", logging.TransferProgressFields(relPath, bytesDone, totalBytes, time.Since(startedAt))...)
+		}
+	}
 }
 
 // verifyRemote reads back tempRemotePath's actual on-disk bytes and
@@ -152,4 +213,29 @@ func (tr *Transferer) ApplyRename(ctx context.Context, pair RenamePair) error {
 
 func (tr *Transferer) remotePath(relPath string) string {
 	return filepath.ToSlash(relPath)
+}
+
+// tryBeginTransfer registers relPath as in-flight and reports true, or
+// reports false without registering anything if relPath is already
+// in-flight — the guard behind FR-003/data-model.md's InFlightTransfer,
+// preventing a second attempt (e.g. a one-shot `syncgo sync` racing a
+// running daemon) from transferring the same path concurrently.
+func (tr *Transferer) tryBeginTransfer(relPath string) bool {
+	tr.inFlightMu.Lock()
+	defer tr.inFlightMu.Unlock()
+	if tr.inFlight == nil {
+		tr.inFlight = make(map[string]struct{})
+	}
+	if _, exists := tr.inFlight[relPath]; exists {
+		return false
+	}
+	tr.inFlight[relPath] = struct{}{}
+	return true
+}
+
+// endTransfer releases relPath's in-flight registration.
+func (tr *Transferer) endTransfer(relPath string) {
+	tr.inFlightMu.Lock()
+	defer tr.inFlightMu.Unlock()
+	delete(tr.inFlight, relPath)
 }

@@ -1,14 +1,17 @@
 package syncengine
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/hugoltsp/go-sync/internal/config"
 	"github.com/hugoltsp/go-sync/internal/index"
+	"github.com/hugoltsp/go-sync/internal/logging"
 )
 
 // seedSyncedFile transfers relPath once (via TransferFile) so both sides
@@ -116,6 +119,61 @@ func TestResolveConflict_LatestWins_RemoteNewer_PullsRemote(t *testing.T) {
 	rec, ok := idx.Get("a.txt")
 	if !ok || rec.SyncStatus != index.StatusSynced {
 		t.Errorf("expected a.txt to be marked synced after pulling the winning version, got %+v", rec)
+	}
+}
+
+// TestPullRemote_EmitsStartedAndVerifiedLogs proves a receive-direction
+// transfer (a conflict-resolution pull) is logged just like a send,
+// including a duration on completion — but never emits a "transfer
+// progress" line, since pullRemote writes straight to the final local
+// path with no separate in-progress artifact to poll (research.md §6.2;
+// contracts/transfer-log-events.md's direction note).
+func TestPullRemote_EmitsStartedAndVerifiedLogs(t *testing.T) {
+	client, remoteDir := newConnectedSSHFixture(t)
+	localDir := t.TempDir()
+	var buf bytes.Buffer
+	logger, err := logging.New(&buf, "debug")
+	if err != nil {
+		t.Fatalf("logging.New() error = %v", err)
+	}
+	idx := index.New(filepath.Join(t.TempDir(), "state.json"))
+	tr := NewTransferer(localDir, idx, client, logger)
+
+	seedSyncedFile(t, tr, "a.txt", "original")
+
+	localPath := filepath.Join(localDir, "a.txt")
+	remotePath := filepath.Join(remoteDir, "a.txt")
+	past := time.Now().Add(-time.Hour)
+	future := time.Now().Add(time.Hour)
+	if err := os.WriteFile(localPath, []byte("local edit"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	os.Chtimes(localPath, past, past)
+	if err := os.WriteFile(remotePath, []byte("remote edit"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	os.Chtimes(remotePath, future, future)
+
+	buf.Reset() // isolate this test from seedSyncedFile's own logging
+	if _, err := tr.ResolveConflict(context.Background(), "a.txt", config.ConflictLatestWins); err != nil {
+		t.Fatalf("ResolveConflict() error = %v", err)
+	}
+
+	out := buf.String()
+	if strings.Count(out, `"msg":"transfer started"`) != 1 {
+		t.Errorf("transfer started lines = %d, want 1; log: %s", strings.Count(out, `"msg":"transfer started"`), out)
+	}
+	if !strings.Contains(out, `"direction":"receive"`) {
+		t.Errorf("expected direction=receive, log: %s", out)
+	}
+	if strings.Count(out, `"msg":"transfer verified"`) != 1 {
+		t.Errorf("transfer verified lines = %d, want 1; log: %s", strings.Count(out, `"msg":"transfer verified"`), out)
+	}
+	if !strings.Contains(out, `"duration_ms":`) {
+		t.Errorf("transfer verified line missing duration_ms, log: %s", out)
+	}
+	if strings.Count(out, `"msg":"transfer progress"`) != 0 {
+		t.Errorf("pullRemote must never emit transfer progress, log: %s", out)
 	}
 }
 

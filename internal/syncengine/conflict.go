@@ -10,6 +10,7 @@ import (
 	"github.com/hugoltsp/go-sync/internal/checksum"
 	"github.com/hugoltsp/go-sync/internal/config"
 	"github.com/hugoltsp/go-sync/internal/index"
+	"github.com/hugoltsp/go-sync/internal/logging"
 )
 
 // ConflictOutcome records how a detected conflict was resolved.
@@ -117,8 +118,24 @@ func (tr *Transferer) latestWins(ctx context.Context, relPath string) (ConflictR
 	return ConflictResult{Outcome: OutcomeKeptRemote}, nil
 }
 
+// pullRemote is a receive-direction transfer: it writes straight to the
+// final local path (no PartSuffix staging, since — unlike a send — there
+// is no peer daemon that could otherwise mistake an in-progress artifact
+// for real content on this side), so it gets started/completion logging
+// but never a "transfer progress" tick (research.md §6.2; contracts/
+// transfer-log-events.md's direction note).
 func (tr *Transferer) pullRemote(ctx context.Context, relPath string) error {
 	localPath := filepath.Join(tr.Root, relPath)
+
+	startedAt := time.Now()
+	if tr.Logger != nil {
+		var sizeBytes int64
+		if remoteSize, exists, sizeErr := tr.Transport.RemoteFileSize(ctx, tr.remotePath(relPath)); sizeErr == nil && exists {
+			sizeBytes = remoteSize
+		}
+		tr.Logger.Info("transfer started", logging.TransferStartedFields(relPath, "receive", sizeBytes, 1)...)
+	}
+
 	if err := tr.Transport.ReceiveFile(ctx, tr.remotePath(relPath), localPath, 0); err != nil {
 		return err
 	}
@@ -143,6 +160,10 @@ func (tr *Transferer) pullRemote(ctx context.Context, relPath string) error {
 	rec.SyncStatus = index.StatusSynced
 	rec.AttemptCount = 0
 	tr.Index.Put(rec)
+
+	if tr.Logger != nil {
+		tr.Logger.Info("transfer verified", logging.TransferFields(relPath, hash, "success", 1, time.Since(startedAt))...)
+	}
 	return nil
 }
 

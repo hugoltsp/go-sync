@@ -10,6 +10,12 @@ import (
 	"github.com/hugoltsp/go-sync/internal/transport"
 )
 
+// ErrAlreadyInFlight is returned by TransferWithRetry when relPath is
+// already being transferred by another in-progress call (FR-003) —
+// e.g. a one-shot `syncgo sync` racing a running daemon's own cycle over
+// the same file.
+var ErrAlreadyInFlight = errors.New("transfer already in flight for this path")
+
 // RetryPolicy bounds how many times a failed transfer is retried and how
 // long to wait between attempts (FR-010).
 type RetryPolicy struct {
@@ -42,6 +48,15 @@ func (p RetryPolicy) backoff(attempt int) time.Duration {
 // marked failed and the error is returned so the caller can log it to
 // the dedicated error record (FR-011/FR-019).
 func (tr *Transferer) TransferWithRetry(ctx context.Context, relPath string, policy RetryPolicy) error {
+	if !tr.tryBeginTransfer(relPath) {
+		if tr.Logger != nil {
+			tr.Logger.Warn("transfer skipped: already in flight", slog.String("path", relPath))
+		}
+		return ErrAlreadyInFlight
+	}
+	defer tr.endTransfer(relPath)
+
+	startedAt := time.Now()
 	var lastErr error
 
 	for attempt := 1; attempt <= policy.MaxAttempts; attempt++ {
@@ -81,7 +96,7 @@ func (tr *Transferer) TransferWithRetry(ctx context.Context, relPath string, pol
 		}
 	}
 
-	tr.markFailed(relPath, lastErr)
+	tr.markFailed(relPath, lastErr, time.Since(startedAt))
 	return lastErr
 }
 
@@ -106,8 +121,11 @@ func (tr *Transferer) reconnectWithBackoff(ctx context.Context, policy RetryPoli
 
 // markFailed records that relPath exhausted every retry attempt without
 // verifying (FR-011): the FileRecord is marked failed, with an explicit,
-// visible error — it is never marked synced.
-func (tr *Transferer) markFailed(relPath string, err error) {
+// visible error — it is never marked synced. elapsed is the total time
+// since the first attempt started, logged alongside the failure so a
+// failed transfer is diagnosable from logs alone exactly as a successful
+// one is (FR-009).
+func (tr *Transferer) markFailed(relPath string, err error, elapsed time.Duration) {
 	rec, ok := tr.Index.Get(relPath)
 	if !ok {
 		rec = &index.FileRecord{Path: relPath}
@@ -120,7 +138,8 @@ func (tr *Transferer) markFailed(relPath string, err error) {
 	tr.Index.Put(rec)
 
 	if tr.Logger != nil {
-		tr.Logger.Error("transfer failed after all retries", slog.String("path", relPath), slog.Any("error", err))
+		tr.Logger.Error("transfer failed after all retries",
+			slog.String("path", relPath), slog.Any("error", err), slog.Int64("duration_ms", elapsed.Milliseconds()))
 	}
 }
 

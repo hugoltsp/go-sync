@@ -111,3 +111,52 @@ func TestWatcher_DebouncesBurstsIntoOneEvent(t *testing.T) {
 		// No second event — the burst was correctly collapsed.
 	}
 }
+
+// TestWatcher_NeverEmitsEventForPartSuffixPath proves syncgo's own
+// in-flight transfer artifacts (a "*.part" suffix, matching what
+// daemon.New unconditionally adds to its ignore patterns — see
+// syncengine.PartSuffix) never reach a watch-mode daemon's change queue,
+// whether the path is freshly created or subsequently written to. This is
+// the fsnotify-filtering call site from research.md §1/§6.3 — the pattern
+// is hardcoded here (rather than importing internal/syncengine) to avoid
+// an import cycle, since syncengine itself imports this package.
+func TestWatcher_NeverEmitsEventForPartSuffixPath(t *testing.T) {
+	dir := t.TempDir()
+	matcher, err := NewIgnoreMatcher([]string{"*.part"})
+	if err != nil {
+		t.Fatalf("NewIgnoreMatcher() error = %v", err)
+	}
+	w, err := New(dir, matcher, 20*time.Millisecond)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	defer w.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w.Run(ctx)
+
+	partPath := filepath.Join(dir, "incoming.bin.part")
+	if err := os.WriteFile(partPath, []byte("chunk one"), 0o600); err != nil {
+		t.Fatalf("WriteFile() (create) error = %v", err)
+	}
+	if err := os.WriteFile(partPath, []byte("chunk one and two"), 0o600); err != nil {
+		t.Fatalf("WriteFile() (write) error = %v", err)
+	}
+
+	// A sibling non-.part file to confirm the watcher is alive and would
+	// have delivered incoming.bin.part if it weren't filtered.
+	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	waitForEvent(t, w.Events(), "keep.txt", 2*time.Second)
+
+	select {
+	case ev := <-w.Events():
+		if ev.Path == "incoming.bin.part" {
+			t.Fatal("watcher emitted an event for a .part-suffixed path")
+		}
+	case <-time.After(200 * time.Millisecond):
+		// No further events — expected.
+	}
+}

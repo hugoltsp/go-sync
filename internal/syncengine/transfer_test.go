@@ -1,6 +1,7 @@
 package syncengine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/hugoltsp/go-sync/internal/index"
+	"github.com/hugoltsp/go-sync/internal/logging"
 	"github.com/hugoltsp/go-sync/internal/transport"
 	sshtransport "github.com/hugoltsp/go-sync/internal/transport/ssh"
 	"github.com/hugoltsp/go-sync/internal/transport/ssh/sshtest"
@@ -140,6 +143,99 @@ func TestTransferFile_VerifiesAndMarksSynced(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(remoteDir, "a.txt.part")); !os.IsNotExist(err) {
 		t.Error("temp .part file should not remain after a successful transfer")
+	}
+}
+
+// TestTransferFile_EmitsStartedAndVerifiedLogs proves a normal (fast)
+// transfer produces exactly one "transfer started" line and one "transfer
+// verified" line — with the fields contracts/transfer-log-events.md
+// documents, including a duration on the completion event (FR-007,
+// FR-009) — and, since it completes well within one progress-tick
+// interval, zero "transfer progress" lines (FR-008's no-flooding rule).
+func TestTransferFile_EmitsStartedAndVerifiedLogs(t *testing.T) {
+	localDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "a.txt"), []byte("hello, world"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	client, _ := newConnectedSSHFixture(t)
+	var buf bytes.Buffer
+	logger, err := logging.New(&buf, "debug")
+	if err != nil {
+		t.Fatalf("logging.New() error = %v", err)
+	}
+	idx := index.New(filepath.Join(t.TempDir(), "state.json"))
+	tr := NewTransferer(localDir, idx, client, logger)
+
+	if err := tr.TransferFile(context.Background(), "a.txt"); err != nil {
+		t.Fatalf("TransferFile() error = %v", err)
+	}
+
+	out := buf.String()
+	startedCount := strings.Count(out, `"msg":"transfer started"`)
+	if startedCount != 1 {
+		t.Errorf("transfer started lines = %d, want 1; log: %s", startedCount, out)
+	}
+	verifiedCount := strings.Count(out, `"msg":"transfer verified"`)
+	if verifiedCount != 1 {
+		t.Errorf("transfer verified lines = %d, want 1; log: %s", verifiedCount, out)
+	}
+	if strings.Count(out, `"msg":"transfer progress"`) != 0 {
+		t.Errorf("expected zero transfer progress lines for a fast transfer, log: %s", out)
+	}
+	for _, want := range []string{
+		`"path":"a.txt"`,
+		`"direction":"send"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log output missing %s, got: %s", want, out)
+		}
+	}
+	if !strings.Contains(out, `"duration_ms":`) {
+		t.Errorf("transfer verified line missing duration_ms, got: %s", out)
+	}
+}
+
+// TestTransferFile_SlowTransfer_EmitsProgressLogs proves a transfer that
+// takes longer than one progress-tick interval produces at least one
+// "transfer progress" line while it's running (FR-008).
+func TestTransferFile_SlowTransfer_EmitsProgressLogs(t *testing.T) {
+	originalInterval := transferProgressTickInterval
+	transferProgressTickInterval = 20 * time.Millisecond
+	defer func() { transferProgressTickInterval = originalInterval }()
+
+	localDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "a.txt"), []byte("slow content"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	client, _ := newConnectedSSHFixture(t)
+	var buf bytes.Buffer
+	logger, err := logging.New(&buf, "debug")
+	if err != nil {
+		t.Fatalf("logging.New() error = %v", err)
+	}
+	idx := index.New(filepath.Join(t.TempDir(), "state.json"))
+	delaying := &delayingTransport{Transport: client, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	tr := NewTransferer(localDir, idx, delaying, logger)
+
+	done := make(chan error, 1)
+	go func() { done <- tr.TransferFile(context.Background(), "a.txt") }()
+
+	select {
+	case <-delaying.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the transfer to enter SendFile")
+	}
+	time.Sleep(80 * time.Millisecond) // let a handful of ticks fire
+	close(delaying.release)
+
+	if err := <-done; err != nil {
+		t.Fatalf("TransferFile() error = %v", err)
+	}
+
+	if strings.Count(buf.String(), `"msg":"transfer progress"`) == 0 {
+		t.Errorf("expected at least one transfer progress line for a slow transfer, log: %s", buf.String())
 	}
 }
 

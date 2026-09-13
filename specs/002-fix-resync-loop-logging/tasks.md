@@ -41,7 +41,7 @@ renumbering of the original list — no task from the first pass keeps its old I
 scaffolding are needed — this feature adds no new package, per plan.md's Structure
 Decision).
 
-- [ ] T001 Confirm baseline is green: run `go build ./cmd/syncgo`, `go vet ./...`,
+- [X] T001 Confirm baseline is green: run `go build ./cmd/syncgo`, `go vet ./...`,
       `gofmt -l .` (must print nothing), and `go test ./... -race -timeout 5m` from the
       repo root, per CLAUDE.md's Commands. Do not proceed until this passes.
 
@@ -57,7 +57,7 @@ currently hardcoded in `internal/syncengine/transfer.go:53`.
 
 **⚠️ CRITICAL**: T002 must be complete before any User Story 1 task.
 
-- [ ] T002 Add an exported `PartSuffix = ".part"` constant to
+- [X] T002 Add an exported `PartSuffix = ".part"` constant to
       `internal/syncengine/transfer.go` (next to the `Transferer` type), and replace the
       literal `remotePath + ".part"` in `TransferFile` with
       `remotePath + PartSuffix`. No behavior change (same string value) — this only
@@ -88,13 +88,13 @@ fresh one is left alone. Also confirm the same holds under `trigger: watch` (T01
 
 ### Tests for User Story 1 ⚠️ (write first, confirm they FAIL before implementing)
 
-- [ ] T003 [P] [US1] Add `TestNew_AlwaysExcludesPartSuffix` to a new file
+- [X] T003 [P] [US1] Add `TestNew_AlwaysExcludesPartSuffix` to a new file
       `internal/daemon/daemon_test.go`: build a `config.Config` with `Ignore: nil` (and,
       in a second table case, an explicit user `Ignore` list that does *not* include
       `.part`), call `daemon.New`, and assert `d.Engine.Ignore.Match("foo.txt"+syncengine.PartSuffix, false)`
       is `true` in both cases — proving the exclusion is unconditional, not dependent on
       user config (contracts/part-suffix-exclusion.md rule 1). Depends on T002.
-- [ ] T004 [P] [US1] Add three table-driven cases to `internal/syncengine/engine_test.go`:
+- [X] T004 [P] [US1] Add three table-driven cases to `internal/syncengine/engine_test.go`:
       `TestScan_PartSuffixFile_NeverReportedAsTransfer` (a `name.bin`+`PartSuffix` file in
       `Engine.Root` is never returned in `Scan`'s `transfers`/found set, regardless of
       how many times `Scan` runs), `TestScan_StalePartFile_RemovedFromDisk` (a
@@ -102,7 +102,7 @@ fresh one is left alone. Also confirm the same holds under `trigger: watch` (T01
       disk by `Scan`), and `TestScan_FreshPartFile_NotRemoved` (a `.part` file with the
       current mtime survives `Scan` untouched) — per data-model.md's orphan-cleanup
       rule. Depends on T002.
-- [ ] T005 [P] [US1] Add `TestWatcher_NeverEmitsEventForPartSuffixPath` to
+- [X] T005 [P] [US1] Add `TestWatcher_NeverEmitsEventForPartSuffixPath` to
       `internal/watcher/watcher_test.go`: create a `Watcher` over a temp dir with an
       `IgnoreMatcher` compiled from `[]string{"*"+syncengine.PartSuffix}` (matching what
       `daemon.New` now builds), trigger both a file *create* and a subsequent *write* to
@@ -110,7 +110,7 @@ fresh one is left alone. Also confirm the same holds under `trigger: watch` (T01
       within a short timeout — while a sibling non-`.part` file's event still comes
       through. Closes the one call site (research.md §1/§6.3) that previously had no
       test at all. Depends on T002.
-- [ ] T006 [US1] Add `TestTransferWithRetry_SkipsWhenPathAlreadyInFlight` to
+- [X] T006 [US1] Add `TestTransferWithRetry_SkipsWhenPathAlreadyInFlight` to
       `internal/syncengine/retry_test.go`: using the real in-process SSH test transport
       (`sshtest`, matching this package's existing no-mocks convention), wrap it in a
       small test-local `delayingTransport` (mirrors the existing `rootedTransport`
@@ -124,12 +124,12 @@ fresh one is left alone. Also confirm the same holds under `trigger: watch` (T01
 
 ### Implementation for User Story 1
 
-- [ ] T007 [US1] In `internal/daemon/daemon.go`'s `New` function, append
+- [X] T007 [US1] In `internal/daemon/daemon.go`'s `New` function, append
       `"*"+syncengine.PartSuffix` to the `patterns` slice (same unconditional-append
       block that already adds `stateDir+"/"`, `cfg.ErrorLog.Path`, and the config file
       path, around `daemon.go:86-97`) — makes T003 pass, and (via the shared
       `IgnoreMatcher` instance also handed to `watcher.New`) makes T005 pass too.
-- [ ] T008 [US1] In `internal/syncengine/engine.go`'s `Scan`, inside the
+- [X] T008 [US1] In `internal/syncengine/engine.go`'s `Scan`, inside the
       `filepath.WalkDir` callback, after computing `rel` and before the existing
       `d.IsDir()`/`Ignore.Match` branches: if `!d.IsDir()` and
       `strings.HasSuffix(rel, PartSuffix)`, stat the file's mtime and, if
@@ -137,13 +137,13 @@ fresh one is left alone. Also confirm the same holds under `trigger: watch` (T01
       `1 * time.Hour`, per research.md §2/data-model.md), remove it via `os.Remove`
       (log-and-continue on error, never fail the scan); in either case (removed or
       still-fresh) `return nil` without adding it to `found` — makes T004 pass.
-- [ ] T009 [US1] In `internal/syncengine/transfer.go`, add an unexported in-flight
+- [X] T009 [US1] In `internal/syncengine/transfer.go`, add an unexported in-flight
       registry to `Transferer` (`inFlightMu sync.Mutex`, `inFlight map[string]struct{}`)
       and two unexported helper methods, `tryBeginTransfer(relPath string) bool` (returns
       false if already present, else inserts and returns true) and
       `endTransfer(relPath string)` (deletes the entry) — data-model.md's
       `InFlightTransfer` guard.
-- [ ] T010 [US1] In `internal/syncengine/retry.go`'s `TransferWithRetry`, call
+- [X] T010 [US1] In `internal/syncengine/retry.go`'s `TransferWithRetry`, call
       `tr.tryBeginTransfer(relPath)` before the attempt loop; if it returns `false`, log
       `"transfer skipped: already in flight"` (path, attempt) at `Warn` level and return
       a sentinel error (e.g. a new `ErrAlreadyInFlight` in `internal/syncengine`) without
@@ -176,7 +176,7 @@ started/completion pair.
 
 ### Tests for User Story 2 ⚠️ (write first, confirm they FAIL before implementing)
 
-- [ ] T011 [P] [US2] Add `TestTransferStartedFields`, `TestTransferProgressFields`, and
+- [X] T011 [P] [US2] Add `TestTransferStartedFields`, `TestTransferProgressFields`, and
       `TestTransferFields_IncludesDuration` to `internal/logging/logging_test.go`: assert
       the new/updated helpers (T015) return the exact slog attribute sets documented in
       contracts/transfer-log-events.md — `path`, `direction`, `size_bytes`, `attempt` for
@@ -184,7 +184,7 @@ started/completion pair.
       (`percent` clamped to [0,100] when `bytes_done` would otherwise exceed
       `bytes_total`); and `path`, `checksum`, `outcome`, `attempt`, `duration_ms` (> 0
       for a non-zero `elapsed`) for the extended `TransferFields`.
-- [ ] T012 [US2] Add three cases to `internal/syncengine/transfer_test.go`, using a
+- [X] T012 [US2] Add three cases to `internal/syncengine/transfer_test.go`, using a
       `bytes.Buffer`-backed JSON logger (`logging.New(&buf, "debug")`, matching this
       package's existing logger-construction pattern) and the real SSH test transport:
       `TestTransferFile_EmitsStartedAndVerifiedLogs` (a normal small-file transfer
@@ -196,12 +196,12 @@ started/completion pair.
       confirming the existing fast-path test (`TestTransferFile_VerifiesAndMarksSynced`)
       still emits zero `transfer progress` lines. Depends on T006 (shared
       `delayingTransport` helper) and T011 (field shapes).
-- [ ] T013 [US2] Add `TestTransferWithRetry_FailureLogIncludesDuration` to
+- [X] T013 [US2] Add `TestTransferWithRetry_FailureLogIncludesDuration` to
       `internal/syncengine/retry_test.go`: assert the final `"transfer failed after all
       retries"` log line (existing test fixture from
       `TestTransferWithRetry_ChecksumMismatch_RetriesThenMarksFailed`) now also carries
       a `duration_ms` field greater than zero.
-- [ ] T014 [P] [US2] Add `TestPullRemote_EmitsStartedAndVerifiedLogs` to a new file
+- [X] T014 [P] [US2] Add `TestPullRemote_EmitsStartedAndVerifiedLogs` to a new file
       `internal/syncengine/conflict_test.go`: using the same `bytes.Buffer`-backed JSON
       logger pattern as T012 and the real SSH test transport, exercise `latestWins`'s
       pull branch (remote newer than local) and assert exactly one `transfer started`
@@ -211,7 +211,7 @@ started/completion pair.
 
 ### Implementation for User Story 2
 
-- [ ] T015 [P] [US2] In `internal/logging/logging.go`: add
+- [X] T015 [P] [US2] In `internal/logging/logging.go`: add
       `TransferStartedFields(path, direction string, sizeBytes int64, attempt int) []any`
       and `TransferProgressFields(path string, bytesDone, bytesTotal int64, elapsed
       time.Duration) []any` (percent computed and clamped to [0,100] inside the helper),
@@ -220,7 +220,7 @@ started/completion pair.
       attribute to its returned slice — makes T011 pass. This is a breaking signature
       change to an existing function with exactly one call site today
       (`transfer.go:101`); T016 updates that call site in the same change.
-- [ ] T016 [US2] In `internal/syncengine/transfer.go`'s `TransferFile`: record
+- [X] T016 [US2] In `internal/syncengine/transfer.go`'s `TransferFile`: record
       `startedAt := time.Now()` and log `"transfer started"` (via T015's
       `TransferStartedFields`, `direction="send"`) immediately before calling
       `tr.Transport.SendFile`; start a `time.Ticker` (2 seconds) in a goroutine that, on
@@ -230,11 +230,11 @@ started/completion pair.
       `SendFile` returns, before checksum verification; update the existing
       `logging.TransferFields` call at the end to pass `time.Since(startedAt)` — makes
       T012 pass.
-- [ ] T017 [US2] In `internal/syncengine/retry.go`: record `startedAt := time.Now()` at
+- [X] T017 [US2] In `internal/syncengine/retry.go`: record `startedAt := time.Now()` at
       the top of `TransferWithRetry`, and pass `time.Since(startedAt)` through to
       `markFailed` (extend its signature) so the final `"transfer failed after all
       retries"` line includes `duration_ms` — makes T013 pass.
-- [ ] T018 [P] [US2] In `internal/syncengine/conflict.go`'s `pullRemote`: record
+- [X] T018 [P] [US2] In `internal/syncengine/conflict.go`'s `pullRemote`: record
       `startedAt := time.Now()` and log `"transfer started"` (via T015's
       `TransferStartedFields`, `direction="receive"`, `attempt=1`) immediately before
       `tr.Transport.ReceiveFile`; after the checksum is computed and the record marked
@@ -253,7 +253,7 @@ log inspection steps, including the conflict-resolution pull scenario.
 **Purpose**: End-to-end confidence that the fix holds across the real transport/process
 boundary the bug was reported on, not just at the unit level.
 
-- [ ] T019 [P] Add `test/integration/us4_resync_dedup_test.go`: two in-process paired
+- [X] T019 [P] Add `test/integration/us4_resync_dedup_test.go`: two in-process paired
       daemons (mirroring the setup in `test/integration/us1_daemon_test.go`/
       `us3_daemon_test.go`), bidirectional mode, a poll interval shorter than a
       deliberately slow/large test file's transfer time; assert exactly one final copy
@@ -267,14 +267,14 @@ boundary the bug was reported on, not just at the unit level.
       CI hardware, or a small integration-local rate-limiting wrapper around the test
       transport/file writer) since `test/integration` cannot reach the unexported
       `delayingTransport` helper from `internal/syncengine`.
-- [ ] T020 [P] Add `test/integration/us5_transfer_logging_test.go`: one daemon
+- [X] T020 [P] Add `test/integration/us5_transfer_logging_test.go`: one daemon
       transferring a mix of a small and an artificially slow large file (same
       slow-transfer mechanism as T019), asserting via a captured JSON log stream that
       every transferred file has a `transfer started` line and exactly one terminal
       line carrying `duration_ms`, the slow file has `transfer progress` lines and the
       fast one has none, and every line's fields match
       contracts/transfer-log-events.md (spec.md SC-003, SC-004).
-- [ ] T021 Run the full quickstart.md validation guide end-to-end (§1, §2, §3) and the
+- [X] T021 Run the full quickstart.md validation guide end-to-end (§1, §2, §3) and the
       full suite once more — `go vet ./...`, `gofmt -l .`, `go test ./... -race -timeout 5m`
       — to confirm nothing regressed outside this feature's own tests.
 
