@@ -36,8 +36,6 @@ Thumbs.db
 .env.*
 !.env.example
 
-.claude
-
-./sync/
+./sync
 
 syncgo.yaml
