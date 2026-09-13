@@ -1,0 +1,14 @@
+version: "2"
+
+linters:
+  enable:
+    - staticcheck
+    - govet
+    - errcheck
+    - ineffassign
+    - unused
+    - gofmt
+    - goimports
+
+run:
+  timeout: 5m

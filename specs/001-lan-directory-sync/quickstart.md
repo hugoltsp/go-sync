@@ -24,6 +24,12 @@ cd /tmp/device-b && syncgo init --directory . --transport ssh
 Edit each `syncgo.yaml` so `remote.host`/`remote.remote_directory` point at the other
 side (see contracts/cli.md for `config show|set`).
 
+For the HTTP(S) transport specifically, when both sides run on the same machine (as in
+this loopback-based walkthrough), also set `remote.local_port` on each side to a distinct
+port for its own embedded server to listen on — otherwise both sides' embedded servers try
+to bind the same `remote.port` and collide. Two real devices never need this: each binds
+`remote.port` independently on its own machine.
+
 **Expected**: `syncgo config show` on each side prints a valid, non-empty
 configuration; any credential fields are redacted, never shown in plaintext (FR-018).
 
