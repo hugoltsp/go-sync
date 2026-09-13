@@ -260,3 +260,6 @@ data corruption or a crashed process.
   just the changed portion of a file is not required.
 - File versioning/history and syncing more than two devices are explicitly out of scope for
   this version.
+- Conflict resolution ships with exactly two strategies, "most recent change wins" and
+  "keep both"; a "manual" (user-adjudicated) strategy is explicitly out of scope for this
+  version.

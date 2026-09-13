@@ -111,26 +111,30 @@ specs/001-lan-directory-sync/
 ```text
 cmd/
 └── syncgo/
-    └── main.go              # Entrypoint: wires cobra root command, starts CLI or daemon
+    └── main.go        # Entrypoint: wires cobra root command, starts CLI or daemon
 
 internal/
-├── cli/                     # cobra command definitions: init, daemon, sync, status, config
-├── config/                  # syncgo.yaml loading, validation, defaults
-├── watcher/                 # fsnotify wrapper + debounce + ignore-pattern matching
-├── index/                   # on-disk JSON file index/state (FileRecord), atomic writes
-├── checksum/                # SHA-256 integrity hashing + content-based detection hash
-│                             # (cached/invalidated by mtime+size, never mtime+size alone)
-├── syncengine/               # diff/decision logic, conflict resolution, worker pool
-├── transport/                # Transport interface
-│   ├── ssh/                 # SSH/SFTP implementation
-│   └── http/                # HTTP(S) implementation (chunked, resumable)
-├── daemon/                  # process lifecycle, signal handling, local control socket
-├── errorlog/                 # dedicated transfer-error record (FR-019/020/021), rotation
-└── logging/                  # log/slog setup
+├── cli/                # cobra command definitions: init, daemon, sync, status, config
+├── config/             # syncgo.yaml loading, validation, defaults
+├── watcher/            # fsnotify wrapper + debounce + ignore-pattern matching
+├── index/              # on-disk JSON file index/state (FileRecord), atomic writes
+├── checksum/           # SHA-256 integrity hashing + content-based detection hash
+│                       # (cached/invalidated by mtime+size, never mtime+size alone)
+├── syncengine/         # diff/decision logic, transfer-then-verify, retry/reconnect,
+│                       # conflict resolution — sequential per reconciliation batch in
+│                       # v1; a bounded worker pool for parallel transfers (Principle
+│                       # VII) is a documented, deliberately deferred follow-up, not a
+│                       # correctness requirement
+├── transport/          # Transport interface
+│   ├── ssh/            # SSH/SFTP implementation (+ sshtest/ in-process test server)
+│   └── http/           # HTTP(S) implementation, chunked/resumable (+ httptest/)
+├── daemon/             # process lifecycle, control socket, signal handling
+├── errorlog/           # dedicated transfer-error record (FR-019/020/021), rotation
+└── logging/            # log/slog setup
 
 test/
-└── integration/              # Transport contract tests, CLI<->daemon contract,
-                                # end-to-end sync/checksum/conflict scenarios
+└── integration/        # Transport contract tests, CLI<->daemon contract,
+                         # end-to-end sync/checksum/conflict scenarios
 ```
 
 Unit tests are colocated as `_test.go` files inside each `internal/...` package, per Go
