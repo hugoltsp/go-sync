@@ -22,7 +22,10 @@ lightweight in-memory in-flight-transfer guard in `Transferer` to stop a one-sho
 `syncgo sync` from racing a running daemon on the same path. Separately, transfer
 start/progress/completion events are added to the existing structured log stream
 (`log/slog`), with progress obtained by polling the peer's `.part` file size rather than
-changing the `Transport` interface. See research.md for the full decision record.
+changing the `Transport` interface; completion events (success and failure alike) carry
+a duration, and the same started/completion events are also wired into conflict
+resolution's pull path (`conflict.go`), which previously logged nothing at all. See
+research.md (including its post-analysis addendum, §6) for the full decision record.
 
 ## Technical Context
 
@@ -103,17 +106,23 @@ internal/daemon/
 internal/syncengine/
 ├── engine.go              # fold stale-.part cleanup into Scan()'s walk
 ├── transfer.go            # emit "transfer started"/progress-ticker/completion events
+│                          # (success completion gains duration_ms — research.md §6.1)
 ├── retry.go                # extend the exhausted-retries log line with duration_ms
+├── conflict.go              # emit "transfer started"(direction=receive)/completion
+│                          # events from pullRemote — no progress ticker (research.md §6.2)
 ├── engine_test.go          # new cases: .part excluded, stale cleanup, fresh .part kept
 ├── transfer_test.go        # new cases: in-flight guard, log event fields/shape
-└── retry_test.go           # new case: failure log line carries duration_ms
+├── retry_test.go           # new case: failure log line carries duration_ms
+└── conflict_test.go         # new case: pullRemote emits started + completion logs
 
 internal/watcher/
-└── watcher_test.go         # confirm fsnotify filtering already covers "*.part" once wired
+└── watcher_test.go         # new case: Watcher never emits an Event for a "*.part" path
+                           # (research.md §6.3 — closes the one call site left untested)
 
 test/integration/
 └── (extend an existing us1_/us3_ file, or add one) — two-peer duplication/ping-pong
-    scenario (User Story 1) and end-to-end log-event assertions (User Story 2)
+    scenario (User Story 1, covering both poll and watch triggers — research.md §6.3)
+    and end-to-end log-event assertions (User Story 2)
 ```
 
 **Structure Decision**: Reuse the existing project structure exactly as documented in

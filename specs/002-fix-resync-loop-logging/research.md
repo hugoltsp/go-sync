@@ -136,3 +136,46 @@ to `internal/index`'s on-disk `FileRecord` JSON: in-flight transfer state (§3, 
 runtime-only and is never persisted, so there is nothing for `syncgo status` or a daemon
 restart to reconcile — an in-flight transfer interrupted by a restart is simply picked
 back up as a fresh transfer on the next scan, exactly as today.
+
+## 6. Addendum (post `/speckit-analyze`): closing three coverage gaps
+
+`/speckit-analyze` found three gaps between spec.md and the design above. All three are
+resolved by extending the design, not by narrowing the spec:
+
+**6.1 — Completion logging (FR-009) must include duration on success, not just failure.**
+§4 above only extended the *failure* completion log with `duration_ms`, leaving the
+*success* event (`transfer verified`) unchanged — but FR-009 requires duration on the
+completion of *each* transfer, success or failure. **Decision**: track `startedAt :=
+time.Now()` at the top of `TransferFile` (the same point the new "transfer started" log
+is emitted from §4) and extend the existing `logging.TransferFields` call with an added
+`elapsed time.Duration` parameter, so the success log gains `duration_ms` the same way
+the failure log already does. No alternative considered beyond this — it's a direct,
+minimal fix to close the gap §4 left.
+
+**6.2 — Receive-direction transfers (`conflict.go`'s `pullRemote`) currently log
+nothing at all.** §4's design only instruments `Transferer.TransferFile`, which is
+always a *send*. But `pullRemote` (used by `latestWins`/`keepBoth` conflict resolution
+to pull the peer's version down) is a real content transfer with its own checksum and
+index update, and currently emits zero log lines — a pre-existing Principle V gap this
+feature is well-positioned to close, especially since contracts/transfer-log-events.md
+already declares a `"receive"` value for `direction` that nothing previously produced.
+**Decision**: emit `transfer started` (`direction="receive"`) immediately before
+`pullRemote`'s `Transport.ReceiveFile` call, and a completion log (reusing the same
+extended `logging.TransferFields`, `outcome="success"`, from 6.1) immediately after the
+checksum is computed. **No `transfer progress` ticker for pulls**: unlike `TransferFile`,
+`pullRemote` writes directly to the final local path with no separate in-progress
+artifact (no `.part` staging) to poll — polling the local destination file's size while
+it's mid-write would report the same "currently being written to" number `RemoteFileSize`
+polling avoids relying on for sends, so it's left out rather than adding a second,
+architecturally different progress mechanism for what is, in practice, a rarer code path
+(conflict resolution only). This can be revisited later if pulled files turn out to be
+large enough in practice for progress visibility to matter (YAGNI for now).
+
+**6.3 — The fsnotify/watch-mode call site (one of §1's three call sites) had no test
+coverage.** §1 identified `Watcher.handleRaw()` as one of three places the `*.part`
+exclusion needed to reach, but the only integration-level regression test for the
+duplication/ping-pong bug (tasks.md's integration test) exercised `trigger: poll` only.
+**Decision**: this needs no new *production* code (the fix is the single shared
+`IgnoreMatcher` instance from §1, already wired to the watcher) — only test coverage:
+a unit test asserting `Watcher` never emits an `Event` for a `*.part` path, plus
+broadening the integration test to also run under `trigger: watch`.
