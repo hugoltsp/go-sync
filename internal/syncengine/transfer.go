@@ -16,9 +16,8 @@ import (
 )
 
 // transferProgressTickInterval is how often a running send-direction
-// transfer polls the peer for progress (FR-008). A var, not a const, so
-// tests can shorten it rather than sleeping multiple real seconds per
-// assertion; production always uses the default below.
+// transfer polls the peer for progress. A var, not a const, so tests can
+// shorten it. See adr/0004-transfer-progress-and-duration-logging.md.
 var transferProgressTickInterval = 2 * time.Second
 
 // Transferer applies Engine's decisions (transfers, deletes, renames) to
@@ -27,12 +26,9 @@ var transferProgressTickInterval = 2 * time.Second
 // verified, from the bytes actually on disk, to match the source.
 //
 // Transferer always passes plain, slash-separated *relative* paths to
-// Transport methods (contracts/transport.md) — resolving those against
-// wherever the paired directory actually lives on the peer is each
-// Transport implementation's own job (e.g. ssh.Config.RemoteDirectory),
-// never Transferer's. Conflating the two previously caused remote paths
-// to be resolved twice — once by Transferer, once by the transport/
-// server — nesting every synced file under its own path repeatedly.
+// Transport methods — resolving those against the peer's actual root is
+// each Transport implementation's own job, never Transferer's. See
+// adr/0011-transport-relative-path-contract.md.
 type Transferer struct {
 	Root      string
 	Index     *index.Index
@@ -44,11 +40,9 @@ type Transferer struct {
 }
 
 // PartSuffix is appended to a file's remote path while a transfer is in
-// progress (TransferFile below), and is the single source of truth for
-// recognizing a syncgo-owned in-flight transfer artifact elsewhere in the
-// codebase (daemon.New's always-excluded ignore patterns, Engine.Scan's
-// orphan cleanup) — see data-model.md's "`.part` is an always-excluded
-// pattern" rule.
+// progress (TransferFile below); the single source of truth for
+// recognizing an in-flight transfer artifact elsewhere in the codebase.
+// See adr/0001-in-flight-part-artifacts.md.
 const PartSuffix = ".part"
 
 // NewTransferer creates a Transferer. logger may be nil.
@@ -58,14 +52,10 @@ func NewTransferer(root string, idx *index.Index, t transport.Transport, logger 
 
 // TransferFile sends one local file to the peer and verifies it before
 // marking it synced (FR-009). It represents a single attempt — retry
-// policy (FR-010/FR-011) is layered on top in retry.go (T042/T043).
-//
-// The destination checksum is obtained by reading the just-written bytes
-// back over the same Transport and hashing them locally: this is what
-// "recomputed from the bytes actually written to disk" (constitution
-// Principle VI) means when the destination is a separate peer process —
-// there is no remote-execution RPC in this design, so reading back the
-// real on-disk content is the transport-agnostic way to verify it.
+// policy is layered on top in retry.go. The destination checksum is
+// obtained by reading the just-written bytes back over the same
+// Transport and hashing them locally. See
+// adr/0010-post-transfer-verification-via-readback.md.
 func (tr *Transferer) TransferFile(ctx context.Context, relPath string) error {
 	absLocal := filepath.Join(tr.Root, relPath)
 	remotePath := tr.remotePath(relPath)
@@ -143,11 +133,8 @@ func (tr *Transferer) TransferFile(ctx context.Context, relPath string) error {
 }
 
 // reportSendProgress logs one "transfer progress" line per tick while a
-// send-direction transfer is running, polling the peer's in-progress
-// tempRemote artifact for its current size (FR-008). It returns as soon
-// as done is closed, which TransferFile does immediately after SendFile
-// returns (success or error) — so no tick ever fires after the transfer
-// has actually finished.
+// send-direction transfer is running, until done is closed. See
+// adr/0004-transfer-progress-and-duration-logging.md.
 func (tr *Transferer) reportSendProgress(ctx context.Context, relPath, tempRemote string, totalBytes int64, startedAt time.Time, done <-chan struct{}) {
 	ticker := time.NewTicker(transferProgressTickInterval)
 	defer ticker.Stop()
@@ -217,9 +204,7 @@ func (tr *Transferer) remotePath(relPath string) string {
 
 // tryBeginTransfer registers relPath as in-flight and reports true, or
 // reports false without registering anything if relPath is already
-// in-flight — the guard behind FR-003/data-model.md's InFlightTransfer,
-// preventing a second attempt (e.g. a one-shot `syncgo sync` racing a
-// running daemon) from transferring the same path concurrently.
+// in-flight. See adr/0003-in-flight-transfer-concurrency-guard.md.
 func (tr *Transferer) tryBeginTransfer(relPath string) bool {
 	tr.inFlightMu.Lock()
 	defer tr.inFlightMu.Unlock()

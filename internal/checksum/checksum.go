@@ -1,9 +1,6 @@
-// Package checksum computes the two distinct hashes constitution Principle
-// VI requires be kept separate: a cacheable detection hash used to decide
-// "did this file actually change" (FR-002), and the post-transfer integrity
-// checksum that gates whether a file is ever marked synced (FR-009). The
-// integrity checksum is never cached and is always recomputed from actual
-// on-disk content.
+// Package checksum computes the two distinct hashes syncgo keeps
+// separate: a cacheable detection hash, and the post-transfer integrity
+// checksum. See adr/0007-detection-hash-vs-integrity-checksum.md.
 package checksum
 
 import (
@@ -53,12 +50,8 @@ type LastKnown struct {
 }
 
 // Detect implements data-model.md's change-detection algorithm: Size and
-// ModTime are a cheap invalidation key deciding whether the content hash
-// needs recomputing at all — they are never themselves the change signal
-// (FR-002). If they match the last known values, the cached hash is
-// returned unchanged with no I/O. Otherwise the file is rehashed from
-// disk, and the caller compares the returned hash against LastKnown.Hash
-// to decide whether the file actually changed.
+// ModTime are a cheap invalidation key, never themselves the change
+// signal. See adr/0007-detection-hash-vs-integrity-checksum.md.
 func Detect(path string, size int64, modTime time.Time, last LastKnown) (DetectionResult, error) {
 	if size == last.Size && modTime.Equal(last.ModTime) && last.Hash != "" {
 		return DetectionResult{Hash: last.Hash, Recomputed: false}, nil

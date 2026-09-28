@@ -48,12 +48,9 @@ func buildTransport(cfg *config.Config) (transport.Transport, error) {
 func buildTLSConfig(cfg *config.Config) (*tls.Config, error) {
 	tlsConfig := &tls.Config{}
 	if cfg.Remote.TLS == nil {
-		// No pinned CA: the channel is still fully TLS-encrypted, but
-		// without a shared CA there is no locally-known certificate to
-		// verify the peer's identity against. Authentication instead
-		// comes from the bearer token (research.md: "a simpler
-		// alternative to mTLS"). A deployment that wants server-identity
-		// verification too sets remote.tls.ca_cert.
+		// No pinned CA: encrypted but unauthenticated at the TLS layer;
+		// the bearer token is what authenticates the peer instead. See
+		// adr/0013-http-transport-security-resume-and-embedded-server.md.
 		tlsConfig.InsecureSkipVerify = true
 		return tlsConfig, nil
 	}

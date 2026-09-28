@@ -23,13 +23,10 @@ const (
 )
 
 // DetectConflict checks whether relPath changed on the peer since the
-// last time this side synced it (FR-007): if the peer's current content
-// no longer matches this side's last-known IntegrityChecksum, both sides
-// have diverged from the last common state — resolved by resolveConflict
-// rather than blindly overwritten.
-//
-// This only applies to files this side has synced before; a brand-new
-// local file has nothing to conflict with yet.
+// last time this side synced it: if the peer's current content no
+// longer matches this side's last-known IntegrityChecksum, both sides
+// have diverged from the last common state. See
+// adr/0015-conflict-resolution-semantics.md.
 func (tr *Transferer) DetectConflict(ctx context.Context, relPath string) (bool, error) {
 	rec, ok := tr.Index.Get(relPath)
 	if !ok || rec.IntegrityChecksum == "" {
@@ -73,13 +70,8 @@ type ConflictResult struct {
 	NewPath string
 }
 
-// ResolveConflict applies strategy to a detected conflict on relPath: for
-// latest_wins, the more recently modified side is transferred as-is (the
-// stale side is simply overwritten by the normal transfer flow, so this
-// function's job is only to decide *whether* the local copy proceeds to
-// transfer, or should instead pull the remote copy down). For keep_both,
-// the local (losing, by convention) side is renamed with a suffix before
-// the normal transfer proceeds, so neither version is lost.
+// ResolveConflict applies strategy to a detected conflict on relPath.
+// See adr/0015-conflict-resolution-semantics.md.
 func (tr *Transferer) ResolveConflict(ctx context.Context, relPath string, strategy config.ConflictStrategy) (ConflictResult, error) {
 	switch strategy {
 	case config.ConflictKeepBoth:
@@ -102,16 +94,12 @@ func (tr *Transferer) latestWins(ctx context.Context, relPath string) (ConflictR
 		return ConflictResult{}, err
 	}
 	if !exists || localInfo.ModTime().After(remoteModTime) {
-		// Local is newer (or the remote vanished mid-check): let the
-		// normal transfer flow push local's content out, overwriting
-		// the remote's conflicting version.
+		// Local is newer: let the normal transfer flow overwrite the
+		// remote. See adr/0015-conflict-resolution-semantics.md.
 		return ConflictResult{Outcome: OutcomeKeptLocal}, nil
 	}
 
-	// Remote is newer: pull it down instead of overwriting it, and mark
-	// the record synced against that content so the normal transfer
-	// flow for this cycle doesn't then push local's stale version back
-	// out.
+	// Remote is newer: pull it down instead of overwriting it.
 	if err := tr.pullRemote(ctx, relPath); err != nil {
 		return ConflictResult{}, err
 	}
@@ -119,11 +107,10 @@ func (tr *Transferer) latestWins(ctx context.Context, relPath string) (ConflictR
 }
 
 // pullRemote is a receive-direction transfer: it writes straight to the
-// final local path (no PartSuffix staging, since — unlike a send — there
-// is no peer daemon that could otherwise mistake an in-progress artifact
-// for real content on this side), so it gets started/completion logging
-// but never a "transfer progress" tick (research.md §6.2; contracts/
-// transfer-log-events.md's direction note).
+// final local path (no PartSuffix staging), and gets started/completion
+// logging but never a progress tick. See
+// adr/0001-in-flight-part-artifacts.md and
+// adr/0004-transfer-progress-and-duration-logging.md.
 func (tr *Transferer) pullRemote(ctx context.Context, relPath string) error {
 	localPath := filepath.Join(tr.Root, relPath)
 
@@ -167,11 +154,8 @@ func (tr *Transferer) pullRemote(ctx context.Context, relPath string) error {
 	return nil
 }
 
-// keepBoth preserves both conflicting versions: the local copy is
-// renamed aside with a suffix (to be pushed to the peer under its new
-// name on a later cycle), and the peer's current version is pulled down
-// to take the original path's place — so afterward, both this side and
-// the peer end up holding both versions, neither one silently lost.
+// keepBoth preserves both conflicting versions. See
+// adr/0015-conflict-resolution-semantics.md.
 func (tr *Transferer) keepBoth(ctx context.Context, relPath string) (ConflictResult, error) {
 	suffix := fmt.Sprintf(".conflict-%d", time.Now().Unix())
 	renamedRel := relPath + suffix

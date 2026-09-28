@@ -25,10 +25,8 @@ import (
 )
 
 // stateDir is where syncgo keeps its own bookkeeping inside the synced
-// directory — always excluded from sync, the same way the error log is
-// (FR-020's guarantee extended to our own state, for the same reason:
-// syncgo's internal bookkeeping must never itself become "content" to
-// mirror).
+// directory — always excluded from sync (FR-020). See
+// adr/0002-always-excluded-sync-paths.md.
 const stateDir = ".syncgo"
 
 // ControlPaths returns the control-socket and PID-file paths for cfg's
@@ -85,20 +83,13 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 
 	patterns := append([]string{}, cfg.Ignore...)
 	patterns = append(patterns, cfg.ErrorLog.Path, stateDir+"/")
-	// syncgo's own in-flight transfer artifacts (Transferer.TransferFile's
-	// remotePath+PartSuffix staging file) must never be treated as
-	// synchronizable content by either side's own scan, incremental
-	// reconcile, or fsnotify watcher — otherwise each device's daemon
-	// re-discovers the other's in-progress artifact and pushes it back,
-	// producing an unbounded duplication loop (contracts/part-suffix-
-	// exclusion.md). Unconditional, like the exclusions above: never
-	// affected by the user's own `ignore:` list.
+	// Unconditionally exclude in-flight transfer artifacts (never
+	// affected by the user's `ignore:` list) to prevent a duplication
+	// loop between two daemons. See adr/0001-in-flight-part-artifacts.md.
 	patterns = append(patterns, "*"+syncengine.PartSuffix)
-	// The config file is inherently device-specific (each side's remote
-	// host/port/credentials differ) — syncing it would let one side
-	// silently overwrite the other's pairing settings with its own.
-	// Excluded unconditionally, the same way the error log and state
-	// dir are, whenever it happens to live inside the synced directory.
+	// The config file is device-specific; excluded unconditionally,
+	// whenever it lives inside the synced directory. See
+	// adr/0002-always-excluded-sync-paths.md.
 	if cfg.Path() != "" {
 		if rel, relErr := filepath.Rel(cfg.Directory, cfg.Path()); relErr == nil && !strings.HasPrefix(rel, "..") {
 			patterns = append(patterns, filepath.ToSlash(rel))
@@ -133,10 +124,9 @@ func New(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		ErrorLog:   errLog,
 	}
 
-	// HTTP is the transport for which no server already exists on the
-	// peer (unlike SSH, which relies on the OS's own sshd) — each side
-	// must run its own embedded server so the peer can push into it
-	// (research.md: "daemon exposes an embedded HTTP server").
+	// Unlike SSH, HTTP has no pre-existing peer server to push into, so
+	// each side runs its own. See
+	// adr/0013-http-transport-security-resume-and-embedded-server.md.
 	if cfg.Transport == config.TransportHTTP {
 		d.httpServer = buildHTTPServer(cfg)
 	}

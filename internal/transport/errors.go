@@ -2,10 +2,9 @@ package transport
 
 import "errors"
 
-// Sentinel errors distinguishing why a transfer step failed, so the sync
-// engine can decide "retry the transfer" vs. "reconnect, then retry"
-// (constitution Additional Constraints: error handling). Wrap these with
-// fmt.Errorf("...: %w", ...) to preserve the chain for errors.Is/As.
+// Sentinel errors distinguishing why a transfer step failed. Wrap these
+// with fmt.Errorf("...: %w", ...) to preserve the chain for
+// errors.Is/As. See adr/0014-retry-reconnect-and-error-classification-policy.md.
 var (
 	// ErrChecksumMismatch means the destination content did not match the
 	// source after a transfer (constitution Principle VI / FR-009).

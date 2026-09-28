@@ -1,7 +1,5 @@
-// Package ssh implements transport.Transport over SSH/SFTP: key-pair
-// authentication (no plaintext passwords) and known_hosts verification to
-// guard against MITM, with pkg/sftp providing native seek/resume for
-// large-file transfers (research.md).
+// Package ssh implements transport.Transport over SSH/SFTP. See
+// adr/0012-ssh-transport-security-and-resume.md.
 package ssh
 
 import (
@@ -31,11 +29,9 @@ type Config struct {
 	KnownHostsPath string
 
 	// RemoteDirectory is the paired directory's absolute path on the
-	// peer. The OS's sshd has no notion of "the paired directory" the
-	// way our own embedded HTTP server does, so every remotePath this
-	// Transport receives (always relative, per contracts/transport.md)
-	// is resolved against this root internally — callers must never
-	// prepend it themselves.
+	// peer; every relative remotePath this Transport receives is
+	// resolved against it internally. See
+	// adr/0011-transport-relative-path-contract.md.
 	RemoteDirectory string
 
 	// HostKeyCallback overrides host-key verification (used by tests,
