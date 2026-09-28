@@ -9,10 +9,17 @@ one-shot CLI command or a continuously running daemon — over a pluggable secur
 (SSH/SFTP or HTTP(S)), with every transfer gated by a SHA-256 checksum verified against the
 bytes actually written to disk before a file is ever considered synced.
 
-Full design docs live under `specs/001-lan-directory-sync/` (spec, plan, research,
-data-model, contracts, tasks). The project's governing rules live in
-`.specify/memory/constitution.md` — read it before making non-trivial design decisions;
-the key non-negotiables are summarized below.
+Full design docs live under `specs/<NNN-feature-name>/` (spec, plan, research, data-model,
+contracts, tasks) — one folder per feature (`001-lan-directory-sync` is the original design;
+later folders like `002-fix-resync-loop-logging` are follow-on features/fixes). The project's
+governing rules live in `.specify/memory/constitution.md` — read it before making non-trivial
+design decisions; the key non-negotiables are summarized below.
+
+Non-obvious design rationale (why a decision was made, not just what it does) lives in
+`adr/` as numbered Architecture Decision Records, not as long inline comments — source
+comments point to the relevant `adr/NNNN-*.md` instead of restating it. Check `adr/README.md`
+for the index before adding a new multi-line "why" comment; prefer adding/extending an ADR and
+leaving a short pointer in the code.
 
 ## Commands
 
@@ -28,7 +35,7 @@ scripts/lint.sh               # gofmt + go vet + golangci-lint (if installed)
 ```
 
 CI (`.github/workflows/ci.yml`) runs gofmt, go vet, golangci-lint, and `go test -race` on
-every push and PR. Requires Go 1.23+ (go.mod currently pins toolchain 1.26.0).
+every push and PR. go.mod currently pins the `go` directive to 1.26.0.
 
 ## Architecture
 
