@@ -19,10 +19,7 @@ import (
 
 // partStaleThreshold bounds how old an orphaned in-flight transfer
 // artifact (a PartSuffix-suffixed file) must be before Scan removes it.
-// Long enough that no plausible LAN transfer of even a very large file is
-// ever mistaken for garbage; short enough that artifacts abandoned by a
-// crash (or by this bug, before this fix) are swept up automatically
-// (research.md §2).
+// See adr/0001-in-flight-part-artifacts.md.
 const partStaleThreshold = 1 * time.Hour
 
 // Engine tracks one paired directory's local side: its index, its
@@ -209,17 +206,13 @@ func (e *Engine) Scan() (transfers []string, deletes []string, renames []RenameP
 			return nil
 		}
 		if strings.HasSuffix(rel, PartSuffix) {
-			// A syncgo-owned in-flight transfer artifact: never
-			// synchronizable content (contracts/part-suffix-
-			// exclusion.md), so it's never added to found — but if it's
-			// old enough to be an orphan rather than a peer's currently-
-			// active write, sweep it up (data-model.md's orphan-cleanup
-			// rule; FR-011).
+			// Never synchronizable content; orphans older than
+			// partStaleThreshold are swept up. See
+			// adr/0001-in-flight-part-artifacts.md.
 			if info, statErr := d.Info(); statErr == nil && time.Since(info.ModTime()) > partStaleThreshold {
 				if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) && e.Logger != nil {
 					// Best-effort: never fail the whole scan over a
-					// cleanup miss (e.g. permission error, or the file
-					// vanished between the walk's stat and this Remove).
+					// cleanup miss.
 					e.Logger.Warn("removing orphaned .part artifact failed", slog.String("path", rel), slog.Any("error", removeErr))
 				}
 			}

@@ -15,16 +15,10 @@ import (
 	"github.com/hugoltsp/go-sync/internal/logging"
 )
 
-// newDaemonStartCommand implements `syncgo daemon start` (contracts/cli.md):
-// runs the continuous sync loop until interrupted or told to stop/restart
-// over the control socket, propagating cancellation all the way down for
-// a graceful shutdown (constitution Additional Constraints).
-//
-// This runs in the foreground; detaching into a true background process
-// is an OS-specific concern (double-fork on Unix, a Windows service on
-// Windows) that no functional requirement in this feature calls for —
-// users who want it backgrounded can do so with their shell or a
-// process supervisor (YAGNI).
+// newDaemonStartCommand implements `syncgo daemon start`: runs the
+// continuous sync loop until interrupted or told to stop/restart over
+// the control socket. Foreground-only. See
+// adr/0016-foreground-only-daemon.md.
 func newDaemonStartCommand() *cobra.Command {
 	var configPath string
 

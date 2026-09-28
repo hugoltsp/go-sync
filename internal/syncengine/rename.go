@@ -4,11 +4,8 @@ import "github.com/hugoltsp/go-sync/internal/index"
 
 // correlateRenames matches a removed path against a brand-new path in
 // the same reconciliation batch that has the exact same content hash and
-// size — content, not path, is the signal that says "this is the same
-// file that moved" (FR-001; Clarifications 2026-09-11: a content-
-// unchanged rename must be propagated as a single rename, never a
-// delete+create). On a match, the index entry is moved in place
-// (preserving IntegrityChecksum) rather than deleted and recreated.
+// size — content, not path, is the rename signal. See
+// adr/0009-rename-detection-by-content-hash.md.
 func correlateRenames(results []evalResult, idx *index.Index) []RenamePair {
 	var removedCandidates []evalResult
 	var newCandidates []evalResult

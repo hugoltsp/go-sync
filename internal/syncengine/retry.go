@@ -11,9 +11,8 @@ import (
 )
 
 // ErrAlreadyInFlight is returned by TransferWithRetry when relPath is
-// already being transferred by another in-progress call (FR-003) —
-// e.g. a one-shot `syncgo sync` racing a running daemon's own cycle over
-// the same file.
+// already being transferred by another in-progress call. See
+// adr/0003-in-flight-transfer-concurrency-guard.md.
 var ErrAlreadyInFlight = errors.New("transfer already in flight for this path")
 
 // RetryPolicy bounds how many times a failed transfer is retried and how
@@ -42,11 +41,10 @@ func (p RetryPolicy) backoff(attempt int) time.Duration {
 }
 
 // TransferWithRetry attempts TransferFile up to policy.MaxAttempts times
-// with backoff between attempts (FR-010). A connection error triggers an
-// explicit reconnect attempt before retrying (FR-012), rather than
-// hammering a dead connection. If every attempt fails, the FileRecord is
-// marked failed and the error is returned so the caller can log it to
-// the dedicated error record (FR-011/FR-019).
+// with backoff between attempts. A connection error triggers an explicit
+// reconnect attempt before retrying, rather than hammering a dead
+// connection. If every attempt fails, the FileRecord is marked failed.
+// See adr/0014-retry-reconnect-and-error-classification-policy.md.
 func (tr *Transferer) TransferWithRetry(ctx context.Context, relPath string, policy RetryPolicy) error {
 	if !tr.tryBeginTransfer(relPath) {
 		if tr.Logger != nil {
@@ -101,7 +99,8 @@ func (tr *Transferer) TransferWithRetry(ctx context.Context, relPath string, pol
 }
 
 // reconnectWithBackoff retries Connect a few times with backoff — used
-// when a transfer failed because the connection dropped (FR-012).
+// when a transfer failed because the connection dropped. See
+// adr/0014-retry-reconnect-and-error-classification-policy.md.
 func (tr *Transferer) reconnectWithBackoff(ctx context.Context, policy RetryPolicy) error {
 	var lastErr error
 	for attempt := 1; attempt <= policy.MaxAttempts; attempt++ {
@@ -120,11 +119,9 @@ func (tr *Transferer) reconnectWithBackoff(ctx context.Context, policy RetryPoli
 }
 
 // markFailed records that relPath exhausted every retry attempt without
-// verifying (FR-011): the FileRecord is marked failed, with an explicit,
-// visible error — it is never marked synced. elapsed is the total time
-// since the first attempt started, logged alongside the failure so a
-// failed transfer is diagnosable from logs alone exactly as a successful
-// one is (FR-009).
+// verifying: the FileRecord is marked failed, with an explicit, visible
+// error — it is never marked synced. elapsed is logged alongside the
+// failure. See adr/0004-transfer-progress-and-duration-logging.md.
 func (tr *Transferer) markFailed(relPath string, err error, elapsed time.Duration) {
 	rec, ok := tr.Index.Get(relPath)
 	if !ok {
@@ -143,9 +140,9 @@ func (tr *Transferer) markFailed(relPath string, err error, elapsed time.Duratio
 	}
 }
 
-// ClassifyTransferError maps a transfer error to one of the error types
-// data-model.md's ErrorRecordEntry expects (FR-019), so status output
-// and the error log show a stable category rather than free-form text.
+// ClassifyTransferError maps a transfer error to a stable category so
+// status output and the error log show consistent text. See
+// adr/0014-retry-reconnect-and-error-classification-policy.md.
 func ClassifyTransferError(err error) string {
 	switch {
 	case errors.Is(err, transport.ErrChecksumMismatch):

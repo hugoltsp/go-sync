@@ -1,9 +1,5 @@
-// Package http implements transport.Transport over HTTP(S): TLS is
-// mandatory (research.md — no plaintext listener option), with either
-// mutual-TLS client certificates or a pre-shared bearer token for
-// authentication, and chunked/resumable transfer via an explicit byte
-// offset (rather than relying on HTTP Range semantics both ways, so the
-// same offset contract holds for both upload and download).
+// Package http implements transport.Transport over HTTP(S). See
+// adr/0013-http-transport-security-resume-and-embedded-server.md.
 package http
 
 import (

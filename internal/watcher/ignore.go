@@ -10,15 +10,9 @@ import (
 )
 
 // IgnoreMatcher decides whether a relative path is excluded from sync,
-// per a set of gitignore-style patterns (FR-005), using only the
-// standard library's path/filepath.Match — a full gitignore-syntax
-// implementation is more than this feature needs (YAGNI).
-//
-// Pattern changes — and therefore what a given path matches — always
-// apply prospectively only: the matcher only ever reports the *current*
-// match state for a path; it is the caller's job (see syncengine) to
-// never use that to retroactively undo an already-synced file
-// (Clarifications 2026-09-11).
+// per a set of gitignore-style patterns, using only the standard
+// library's path/filepath.Match. Matching is prospective-only. See
+// adr/0017-ignore-matching-prospective-only-no-gitignore-syntax.md.
 type IgnoreMatcher struct {
 	patterns []pattern
 }

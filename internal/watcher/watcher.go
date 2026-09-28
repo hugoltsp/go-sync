@@ -15,10 +15,7 @@ import (
 // Event signals that something happened at Path (relative, slash
 // separated, to the watched root) and it should be re-evaluated. The
 // watcher deliberately does not classify create/modify/delete/rename
-// itself — the sync engine re-derives the real classification from the
-// index and a fresh stat/hash of the path (data-model.md's change-
-// detection algorithm), so a debounced "something changed here" signal
-// is all this layer needs to provide (KISS).
+// itself. See adr/0005-watcher-unclassified-events.md.
 type Event struct {
 	Path string
 }
@@ -33,7 +30,7 @@ type Watcher struct {
 
 	fsw    *fsnotify.Watcher
 	events chan Event
-	done   chan struct{} // closed by Run's goroutine before it closes events
+	done   chan struct{} // closed by Run's goroutine on shutdown; events is never closed (adr/0006)
 
 	mu     sync.Mutex
 	timers map[string]*time.Timer
@@ -65,8 +62,8 @@ func New(root string, ignore *IgnoreMatcher, debounce time.Duration) (*Watcher, 
 }
 
 // Events streams debounced change notifications. Not closed on shutdown
-// (see Run) — callers select on their own ctx.Done() (as daemon.runWatch
-// does) rather than relying on channel closure to detect the end.
+// — callers select on their own ctx.Done() instead. See
+// adr/0006-watcher-events-channel-never-closed.md.
 func (w *Watcher) Events() <-chan Event { return w.events }
 
 // Close stops watching and releases the underlying fsnotify resources.
@@ -75,11 +72,8 @@ func (w *Watcher) Close() error {
 }
 
 // Run processes fsnotify events until ctx is done. It never closes
-// Events(): a select-based guard on a closed channel would still panic
-// if that same closed channel were chosen as the send case (Go does not
-// treat "send on a closed channel" as a non-ready select case — it's a
-// panic regardless of what else is ready), so done below is the only
-// shutdown signal schedule's callback ever needs.
+// Events() — closing it could race a pending send into a panic. See
+// adr/0006-watcher-events-channel-never-closed.md.
 func (w *Watcher) Run(ctx context.Context) {
 	go func() {
 		defer close(w.done)

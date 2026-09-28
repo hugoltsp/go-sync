@@ -1,7 +1,6 @@
 // Package index persists the per-file sync state (data-model.md's
 // FileRecord) for a paired directory as a single JSON file on disk,
-// written atomically (constitution: no database — YAGNI/KISS for the
-// target scale of a few thousand files).
+// written atomically. See adr/0008-index-as-single-json-file.md.
 package index
 
 import (
@@ -23,14 +22,8 @@ const (
 )
 
 // FileRecord is the per-file tracked state within a paired directory.
-//
-// Size/ModTime are only an invalidation key deciding whether DetectionHash
-// needs recomputing — never themselves the change signal (FR-002).
-// DetectionHash and IntegrityChecksum are deliberately distinct fields:
-// DetectionHash is a cached content hash reused across scans;
-// IntegrityChecksum is set only after a successful post-transfer
-// verification and is never populated from a cache (constitution
-// Principle VI).
+// DetectionHash and IntegrityChecksum are deliberately distinct fields —
+// see adr/0007-detection-hash-vs-integrity-checksum.md.
 type FileRecord struct {
 	Path              string     `json:"path"`
 	Size              int64      `json:"size"`
